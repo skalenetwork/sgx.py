@@ -1,59 +1,93 @@
 name: Build and publish
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches:
       - master
       - develop
       - beta
 
+# Every job declares the permissions it needs; nothing is granted by default.
+permissions: {}
+
+# One publish per branch at a time, so two quick merges can't pick the same version.
+# queue: max keeps every waiting run instead of replacing it, so each merge gets its own version.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   build:
+    name: Build distributions
     runs-on: ubuntu-24.04
-    if: github.event.pull_request.merged
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No pip cache: the files built here are what gets published and attested.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          check-latest: true
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install build==1.6.1
+      - name: Calculate version
+        id: version
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          VERSION=$(bash ./scripts/calculate_version.sh)
+          echo "Version $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Build library
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash ./scripts/build.sh
+      - name: Store distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-package-distributions
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-24.04
+    # PyPI's trusted publisher for sgx.py is tied to this environment name.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sgx.py/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write # trusted publishing; no PyPI token or password is needed
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-package-distributions
+          path: dist/
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  release:
+    name: Create GitHub release
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-    strategy:
-      matrix:
-        python-version: ["3.14"]
     steps:
-      - uses: actions/checkout@v7
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v7
-        with:
-          cache: "pip"
-          cache-dependency-path: setup.py
-          python-version: ${{ matrix.python-version }}
-          check-latest: true
-      - name: Install host dependencies
-        run: |
-          sudo apt-get update --fix-missing
-      - name: Install python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-          pip install -e .[dev]
-          python -m pip install --upgrade pip setuptools wheel
-      - name: Build library
-        run: |
-          export BRANCH=${GITHUB_REF##*/}
-          echo "Branch $BRANCH"
-          export VERSION=$(bash ./scripts/calculate_version.sh)
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-          echo "Version $VERSION"
-          bash ./scripts/build.sh
-      - name: Publish to pip
-        env:
-          PIP_USERNAME: ${{ secrets.PIP_USERNAME }}
-          PIP_PASSWORD: ${{ secrets.PIP_PASSWORD }}
-        run: |
-          bash ./scripts/publish.sh
       - name: Create Release
-        uses: softprops/action-gh-release@v3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          tag_name: ${{ env.VERSION }}
-          name: ${{ env.VERSION }}
+          tag_name: ${{ needs.build.outputs.version }}
+          name: ${{ needs.build.outputs.version }}
+          target_commitish: ${{ github.sha }}
           draft: false
           prerelease: true
