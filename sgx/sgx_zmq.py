@@ -23,7 +23,6 @@ import logging
 import os
 from dataclasses import dataclass
 from enum import Enum
-from time import sleep
 from urllib.parse import urlparse
 
 import pem
@@ -33,14 +32,13 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from eth_utils.conversions import add_0x_prefix, remove_0x_prefix
 
-from sgx.constants import CRT_FILENAME, DEFAULT_TIMEOUT, KEY_FILENAME, SGX_ZMQ_RESPONSE_TIMEOUT_MS
+from sgx.constants import CRT_FILENAME, KEY_FILENAME, SGX_RESPONSE_TIMEOUT
 from sgx.utils import SgxError, public_key_to_address
 
 logger = logging.getLogger(__name__)
 
 
 ZMQ_PORT = 1031
-MAX_RETRIES = 10
 
 
 class SgxZmqServerError(SgxError):
@@ -72,9 +70,12 @@ class ComplaintResponse:
 
 
 class SgxZmq:
-    def __init__(self, sgx_endpoint, path_to_cert=None, n=None, t=None):
+    def __init__(
+        self, sgx_endpoint, path_to_cert=None, n=None, t=None, timeout=SGX_RESPONSE_TIMEOUT
+    ):
         self.sgx_endpoint = get_provider(sgx_endpoint)
         self.path_to_cert = path_to_cert
+        self.timeout_ms = int(timeout * 1000)
         if n:
             self.n = n
         if t:
@@ -289,25 +290,15 @@ class SgxZmq:
         if not self.sockets.get(p_id):
             socket_p_id = self.ctx.socket(zmq.DEALER)
             socket_p_id.setsockopt(zmq.LINGER, 0)
-            socket_p_id.setsockopt(zmq.SNDTIMEO, SGX_ZMQ_RESPONSE_TIMEOUT_MS)
-            socket_p_id.setsockopt(zmq.RCVTIMEO, SGX_ZMQ_RESPONSE_TIMEOUT_MS)
+            socket_p_id.setsockopt(zmq.SNDTIMEO, self.timeout_ms)
             socket_p_id.connect(self.sgx_endpoint)
             self.sockets[p_id] = socket_p_id
         socket = self.sockets[p_id]
         socket.send_string(msg)
-        # await reply
-        response_str = None
-        for _ in range(MAX_RETRIES):
-            try:
-                response_str = socket.recv().decode()
-            except zmq.ZMQError:
-                pass
-            if response_str:
-                break
-            sleep(DEFAULT_TIMEOUT)
-        if not response_str:
-            raise SgxZmqUnreachableError('Max retries exceeded for sgx connection')
-        response = json.loads(response_str)
+        if not socket.poll(self.timeout_ms):
+            self.sockets.pop(p_id).close()
+            raise SgxZmqUnreachableError(f'No response from sgx in {self.timeout_ms} ms')
+        response = json.loads(socket.recv())
         if (
             response.get('errorMessage') is not None and len(response.get('errorMessage'))
         ) or response['status']:
