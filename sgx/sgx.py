@@ -31,6 +31,7 @@ from eth_utils.curried import keccak
 from eth_utils.encoding import big_endian_to_int
 from hexbytes import HexBytes
 
+from sgx.constants import SGX_RESPONSE_TIMEOUT
 from sgx.sgx_rpc_handler import SgxRPCHandler
 from sgx.sgx_zmq import SgxZmq
 from sgx.utils import public_key_to_address
@@ -54,12 +55,19 @@ class ComplaintResponse:
 
 class SgxClient:
     def __init__(
-        self, sgx_endpoint, path_to_cert=None, n=None, t=None, zmq=False, allow_registration=True
+        self,
+        sgx_endpoint,
+        path_to_cert=None,
+        n=None,
+        t=None,
+        zmq=False,
+        allow_registration=True,
+        timeout=SGX_RESPONSE_TIMEOUT,
     ):
         self.sgx_endpoint = sgx_endpoint
-        self.sgx_rpc_server = SgxRPCHandler(sgx_endpoint, path_to_cert, allow_registration)
+        self.sgx_rpc_server = SgxRPCHandler(sgx_endpoint, path_to_cert, allow_registration, timeout)
         if zmq:
-            self.zmq = SgxZmq(sgx_endpoint, path_to_cert, n, t)
+            self.zmq = SgxZmq(sgx_endpoint, path_to_cert, n, t, timeout)
         if not path_to_cert:
             logger.warning('Using SgxClient without certificates')
         if n:

@@ -70,6 +70,10 @@ pytest ./tests/<test-file-name>.py
 
 ```
 
+## Timeouts
+
+`SgxClient(endpoint, cert_dir, zmq=True, timeout=5)` sets the HTTPS connect and read timeouts to 5 seconds, and waits as long for a ZMQ reply before raising `SgxZmqUnreachableError`. The default is 60 seconds. Certificate registration keeps its own timeouts.
+
 ## Checking the wallet
 
 Available from sgxwallet 1.11.0. Older servers raise `SgxMethodNotFoundError`, a subclass of `SgxServerError`.

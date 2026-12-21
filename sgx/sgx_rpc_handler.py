@@ -22,6 +22,7 @@ from enum import Enum
 from urllib.parse import urlparse
 
 from sgx.certificates import IssuedCertificatesInfo, load_local_certificate
+from sgx.constants import SGX_RESPONSE_TIMEOUT
 from sgx.http import certificate_exists, send_request
 from sgx.options import ServerOptions
 from sgx.utils import SgxError
@@ -46,10 +47,13 @@ class DkgPolyStatus(Enum):
 
 
 class SgxRPCHandler:
-    def __init__(self, sgx_endpoint, path_to_cert, allow_registration=True):
+    def __init__(
+        self, sgx_endpoint, path_to_cert, allow_registration=True, timeout=SGX_RESPONSE_TIMEOUT
+    ):
         self.sgx_endpoint = check_provider(sgx_endpoint)
         self.path_to_cert = path_to_cert
         self.allow_registration = allow_registration
+        self.timeout = timeout
         if allow_registration and path_to_cert and not certificate_exists(path_to_cert):
             self.get_server_status()
 
@@ -293,7 +297,9 @@ class SgxRPCHandler:
 
     def __send_request(self, method, params=None, allow_registration=True):
         registration = self.allow_registration and allow_registration
-        response = send_request(self.sgx_endpoint, method, params, self.path_to_cert, registration)
+        response = send_request(
+            self.sgx_endpoint, method, params, self.path_to_cert, registration, self.timeout
+        )
         error = response.get('error')
         if error is not None:
             if error.get('code') == METHOD_NOT_FOUND:

@@ -109,7 +109,9 @@ def sign_certificate(csr_server, csr_path):
     return csr_hash
 
 
-def send_request(url, method, params, path_to_cert=None, allow_registration=True):
+def send_request(
+    url, method, params, path_to_cert=None, allow_registration=True, timeout=SGX_RESPONSE_TIMEOUT
+):
     headers = {'content-type': 'application/json'}
     call_data = {
         "id": 0,
@@ -133,7 +135,7 @@ def send_request(url, method, params, path_to_cert=None, allow_registration=True
             headers=headers,
             cert=cert,
             verify=False,
-            timeout=SGX_RESPONSE_TIMEOUT
+            timeout=timeout
         ).json()
     except requests.exceptions.ConnectionError as err:
         logger.error('Connection to server failed', exc_info=err)
